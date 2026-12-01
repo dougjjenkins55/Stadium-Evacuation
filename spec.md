@@ -2,11 +2,18 @@
 
 ## 1. Purpose
 
-The app is a browser-based planning and teaching tool for estimating how a crowd might evacuate a single floor of a stadium or other large venue. Venue planners, safety educators, students, and event staff can draw a simplified floor plan, place a crowd, run an animated evacuation, and compare evacuation times and exit use.
+The app is a desktop planning and teaching tool for estimating how a crowd might evacuate a single floor of a stadium or other large venue. Venue planners, safety educators, students, and event staff can draw a simplified floor plan, place a crowd, run an animated evacuation, and compare evacuation times and exit use.
 
 The simulator is for exploring layouts and assumptions, not for certifying a real building's life safety or predicting an actual emergency.
 
-The implementation agent may choose and add any packages needed to deliver this specification, following the project's existing setup where practical.
+Build the interface with Python's Tkinter, using `ttk` for standard controls and a Tkinter `Canvas` for the floor plan and animation. Provide a root-level `app.py` entry point: running `python app.py` from the project directory opens the desktop app directly, without starting a web server or requiring a browser. The implementation agent may choose and add packages needed for this specification and must document installation steps for any non-standard dependencies.
+
+## Platform
+
+- Desktop app for macOS, Windows, and Linux, implemented in Python 3.10 or newer with Tkinter/ttk.
+- Start the app from the project directory with `python app.py`; no browser, network connection, or server is required.
+- Keep runtime dependencies to the Python standard library where practical. Document any optional packages and their installation.
+- Store saved scenarios in a per-user local application-data directory; do not write user data into the source tree.
 
 ## 2. Inputs
 
@@ -23,7 +30,7 @@ All distances are entered in metres by default; a units switch changes displayed
 | Free walking speed | m/s; 0.3–2.0 m/s | 1.2 m/s | Number field |
 | Simulation time step | s; fixed at 0.1 s | 0.1 s | Display-only advanced setting in the first release |
 | Display units | m or ft | m | Units toggle |
-| Saved scenario name | 1–40 characters | “Scenario 1” | Text field shown when saving; names must be unique, with an option to replace an existing scenario |
+| Saved scenario name | 1–40 characters | “Scenario 1” | Tkinter text field shown when saving; names must be unique, with an option to replace an existing scenario |
 
 Walls and obstacles are impassable; exits are openings in the room boundary or in a wall. Crowd placement excludes walls, obstacles, and exit openings. The editor must reject exits that do not connect to walkable interior space and warn when an obstacle or wall leaves any person without a route to an exit. If a placement region contains insufficient walkable area for the selected crowd, the app explains the problem and asks the user to enlarge the region or reduce the crowd.
 
@@ -63,16 +70,16 @@ Walls and obstacles are impassable; exits are openings in the room boundary or i
 
 ## 5. Features
 
-- **Save and compare scenarios:** Save a named scenario in the current browser's local storage, including its floor plan, crowd settings, random seed, starting positions, and completed results. Let users load a saved scenario to restore its plan and settings, rename or delete saved scenarios, and select two completed scenarios to compare evacuation times, 50%/90% times, and exit usage side by side. Show each scenario's settings and clearly flag differences in crowd size, walking speed, or exit layout. No account or cloud sync is required; report storage errors without discarding the current unsaved work.
+- **Save and compare scenarios:** Save a named scenario on the local computer, including its floor plan, crowd settings, random seed, starting positions, and completed results. Let users load a saved scenario to restore its plan and settings, rename or delete saved scenarios, and select two completed scenarios to compare evacuation times, 50%/90% times, and exit usage side by side. Show each scenario's settings and clearly flag differences in crowd size, walking speed, or exit layout. No account or cloud sync is required; report storage errors without discarding the current unsaved work.
 - **Export a run report:** Download a self-contained PDF report for a completed run with the floor-plan diagram, simulation settings, evacuation metrics, people-remaining plot, per-exit summary, and generation date. Include the capacity-benchmark caveat so exported results are not mistaken for a code-compliance assessment. If export fails, show an actionable error and preserve the run in the app.
 
 ## 6. Look and feel
 
-The initial view opens to a sample rectangular venue plan with one exit, a small seat-block obstacle, and a 500-person crowd. A brief hint explains that users can edit the plan and press **Run evacuation**.
+Running `python app.py` from the project directory opens the app in a resizable desktop window. The initial view shows a sample rectangular venue plan with one exit, a small seat-block obstacle, and a 500-person crowd. A brief hint explains that users can edit the plan and press **Run evacuation**. If required optional packages or Tk support are unavailable, show a clear startup error with the documented setup instructions.
 
-On desktop, use a two-column layout: the large plan editor and animation on the left, and a control/results panel on the right. Keep **Run**, **Pause**, and **Reset** visible. Provide visible **Save scenario**, **Compare**, and **Export PDF** actions; disable comparison until at least two completed scenarios are saved and report export until a run completes. The results panel changes from live counts to final metrics and the plot when the run completes.
+Use Tkinter `ttk` controls in a two-column layout: the large plan editor and animation on the left, and a control/results panel on the right. Draw and animate the plan on a Tkinter `Canvas`. Keep **Run**, **Pause**, and **Reset** visible. Provide visible **Save scenario**, **Compare**, and **Export PDF** actions; disable comparison until at least two completed scenarios are saved and report export until a run completes. The results panel changes from live counts to final metrics and the plot when the run completes. Resize the window gracefully, keep controls usable at smaller desktop sizes, and provide keyboard-accessible alternatives to canvas drawing actions.
 
-On phones, stack controls and results below the plan, allow the plan to pan and zoom, and make drawing tools selectable from a compact toolbar. Use touch-friendly controls and provide numeric fields as an alternative to precise touch drawing. Keep the plot horizontally scrollable if needed, and do not rely on colour alone to distinguish states.
+Support canvas pan and zoom, and provide numeric fields for precise geometry edits. Do not rely on colour alone to distinguish people or plan elements.
 
 ## 7. Validation
 
@@ -88,9 +95,24 @@ On phones, stack controls and results below the plan, allow the plan to pan and 
 
 **Source:** The 24 people/minute/foot maximum door-flow figure is the commonly used value identified in the project brief as coming from the *SFPE Handbook of Fire Protection Engineering*. The arithmetic above is `people ÷ (people/minute)`. The app must label this as a rule-of-thumb benchmark, not a guaranteed flow rate or building-code determination.
 
+### Capacity proportionality
+
+For one exit, doubling clear width from 6 ft to 12 ft must double the theoretical capacity from 144 to 288 people/minute and halve the 500-person door-only time from 3.4722 to 1.7361 minutes. These expected values are hand calculations from the same SFPE rule above.
+
 ### Repeatability and basic behavior
 
 With an unchanged plan, crowd size, and random seed, restarting the simulation must reproduce the same starting positions and evacuation metrics. Adding an obstacle must not create a route through that obstacle; widening an exit must not reduce its calculated maximum capacity. A person with no reachable exit must be reported before a run starts. These checks verify the stated routing, seed, validation, and capacity rules.
+
+## Validation results
+
+Record the app's actual result after running the checks; do not fill in expected values as if they were measured results.
+
+| Case | Expected | Actual | Result |
+|---|---|---|---|
+| 6 ft door capacity | 144 people/min | Pending | Pending |
+| 500 people through 6 ft door, door-only | 3.4722 min (3 min 28 s) | Pending | Pending |
+| Double width to 12 ft | 288 people/min; door-only time 1.7361 min | Pending | Pending |
+| Simulation benchmark and property checks | Completion > 3.4722 min and <= 5 min; measured exit flow <= 144 people/min; repeatable with fixed seed | Pending | Pending |
 
 ## 8. Out of scope
 
@@ -100,4 +122,5 @@ With an unchanged plan, crowd size, and random seed, restarting the simulation m
 - Calibrated predictions for a specific venue without measured geometry, population behaviour, and validated site-specific data.
 - Importing building/CAD/BIM files, live occupancy feeds, or venue maps from external services.
 - Cloud accounts, cross-device synchronization, or shared scenario libraries.
+- A web or mobile interface; the first release is a local Tkinter desktop app.
 - Optimizing exit placement automatically. Users may compare layouts manually; automated optimization may be considered later.

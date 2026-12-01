@@ -1,0 +1,6 @@
+- After each request, add an entry to prompts.md: what I asked, what you changed, and whether it worked.
+- Treat spec.md as the source of truth. Keep the required seven product sections, Platform, Features, and Validation results current.
+- Keep the desktop app runnable from the project root with `python app.py`; do not replace the Tkinter interface with a web app.
+- Add focused tests for simulation behavior and update validation results with actual measured outputs.
+- Make changes in reviewable stages and commits. Never claim a test or UI check passed unless it was actually run.
+- Do not publish this workspace or its code to an external service. Local Git history is fine.
