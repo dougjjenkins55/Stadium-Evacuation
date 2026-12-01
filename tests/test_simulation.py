@@ -1,4 +1,3 @@
-import math
 import unittest
 
 from simulation import (
@@ -41,6 +40,9 @@ class EvacuationTests(unittest.TestCase):
         self.assertIsNotNone(run.percentile_time_s(0.5))
         self.assertIsNotNone(run.percentile_time_s(0.9))
         self.assertLessEqual(run.exit_summaries()[0]["average_people_min"], 144.0)
+        departures = run.exit_times[0]
+        fastest_interval = min(b - a for a, b in zip(departures, departures[1:]))
+        self.assertGreaterEqual(fastest_interval + 1e-9, 60 / 144.0)
 
     def test_fixed_seed_repeats_positions_and_metrics(self):
         plan = FloorPlan(exits=[Exit("E1", "south", 20.0, 1.8)])

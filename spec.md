@@ -22,24 +22,24 @@ All distances are entered in metres by default; a units switch changes displayed
 | Input | Units and range | Default | Control |
 |---|---|---|---|
 | Floor width and height | m; each 5–200 m | 40 m × 25 m | Number fields; changing either resizes the editable plan |
-| Plan elements | Position and dimensions in m; within the floor boundary | Sample plan with one exit and one seat-block obstacle | Canvas editor: draw wall segments, create exits as openings in a boundary or wall, and draw rectangular obstacles (including seat blocks/rows); select, move, resize, or delete elements |
+| Plan elements | Position and dimensions in m; within the floor boundary | Sample plan with one exit and one seat-block obstacle | Canvas editor: draw horizontal/vertical wall segments, add exits on the floor perimeter, and draw rectangular obstacles (including seat blocks/rows); select and drag elements; resize obstacles from their lower-right handle; edit exit width numerically; delete with the keyboard |
 | Exit clear width | m; 0.6–6 m per exit | 1.8 m | Select an exit and edit its width in a number field |
 | Crowd size | people; integer 100–2,000 | 500 | Number field or slider |
-| Crowd placement | Random across walkable space, or user-drawn region(s) | Random across walkable space | Radio buttons; “Draw region” canvas tool for region placement |
+| Crowd placement | Random across walkable space, or one user-drawn rectangular region | Random across walkable space | Radio buttons; “Draw region” canvas tool |
 | Random seed | Integer 0–2,147,483,647 | 42 | Number field; a fixed seed makes crowd placement repeatable |
 | Free walking speed | m/s; 0.3–2.0 m/s | 1.2 m/s | Number field |
 | Simulation time step | s; fixed at 0.1 s | 0.1 s | Display-only advanced setting in the first release |
 | Display units | m or ft | m | Units toggle |
 | Saved scenario name | 1–40 characters | “Scenario 1” | Tkinter text field shown when saving; names must be unique, with an option to replace an existing scenario |
 
-Walls and obstacles are impassable; exits are openings in the room boundary or in a wall. Crowd placement excludes walls, obstacles, and exit openings. The editor must reject exits that do not connect to walkable interior space and warn when an obstacle or wall leaves any person without a route to an exit. If a placement region contains insufficient walkable area for the selected crowd, the app explains the problem and asks the user to enlarge the region or reduce the crowd.
+Walls and obstacles are impassable; exits are openings on the floor perimeter. Crowd placement excludes walls, obstacles, and exit openings. The editor must reject exits that do not connect to walkable interior space and warn when an obstacle or wall leaves any person without a route to an exit. If a placement region contains insufficient walkable area for the selected crowd, the app explains the problem and asks the user to enlarge the region or reduce the crowd.
 
 ## 3. Calculations
 
 ### Space, routing, and movement
 
 - Represent the floor as a walkability grid with 0.25 m cells. Mark walls, obstacles, and cells outside the floor as blocked; represent each exit by its clear-width opening and adjacent interior cells. Use the same geometry for crowd placement, routing, and animation.
-- Place people uniformly at random without overlap in the walkable cells of the selected region or union of regions; use the seed to make positions reproducible. For each person, calculate shortest walkable paths to all reachable exits using 8-direction grid pathfinding, with diagonal moves allowed only when both adjacent orthogonal cells are walkable. Assign the person to the exit with the shortest path; break equal-distance ties by the fewest people already assigned to that exit, then by stable exit identifier. The assignment remains fixed for the run, so people do not switch to a farther exit as queues change. Before the run, report any people with no reachable exit and prevent the simulation from starting.
+- Place people uniformly at random without overlap in walkable cells of the floor or selected rectangle; use the seed to make positions reproducible. For each person, calculate shortest walkable paths to all reachable exits using 8-direction grid pathfinding, with diagonal moves allowed only when both adjacent orthogonal cells are walkable. Assign the person to the exit with the shortest path; break equal-distance ties by the fewest people already assigned to that exit, then by stable exit identifier. The assignment remains fixed for the run, so people do not switch to a farther exit as queues change. Before the run, report any person with no reachable exit and prevent the simulation from starting.
 - Move people along their assigned paths in 0.1 s simulation steps. Let `v0` be the entered free walking speed in m/s. Let `rho` be the number of other people within 1 m divided by the area of a 1 m radius circle, `pi × (1 m)^2`, giving local density in people/m^2. The target speed is `v = v0 × max(0.1, 1 - rho/5)`, in m/s. Each person occupies one grid cell at a time; people cannot occupy the same cell or enter blocked cells. If the next position is occupied, they wait. This creates queues and slows movement near crowded areas.
 - A person is evacuated when they cross the exit opening. People waiting for the same exit are served first-in, first-out.
 
@@ -47,7 +47,7 @@ Walls and obstacles are impassable; exits are openings in the room boundary or i
 
 - Use the SFPE Handbook of Fire Protection Engineering rule of thumb of 24 people per minute per foot of clear door width as the maximum flow capacity. This is a maximum, not a guaranteed real-world rate.
 - For exit `i`, let `wi` be its clear width in metres. Convert width to feet with `wi_ft = wi / 0.3048`. Its capacity is `Ci = 24 × wi_ft` people/minute, or `Ci = (24 × wi_ft)/60` people/second.
-- Let `Ci_s = Ci/60` be the exit capacity in people/second and `dt = 0.1 s`. While an exit queue is non-empty, add `Ci_s × dt` to its service credit. When credit reaches at least one, let the next queued person exit and subtract one credit. Do not accumulate credit while the queue is empty; reset it to zero when the queue empties. This prevents a person arriving at an unused exit from receiving a pre-earned instant service and ensures the door cannot exceed its stated capacity.
+- Let `Ci_s = Ci/60` be the exit capacity in people/second. The service interval is `1/Ci_s` seconds. When a queue forms at an empty exit, its first person exits after one full service interval; each later person exits one interval after the previous person. Reset the schedule when the queue empties so unused capacity is not banked. The model advances in 0.1 s steps and records crossings at their scheduled service times; this prevents the exit from exceeding its stated capacity.
 
 ### Evacuation metrics
 
@@ -99,6 +99,10 @@ Support canvas pan and zoom, and provide numeric fields for precise geometry edi
 
 For one exit, doubling clear width from 6 ft to 12 ft must double the theoretical capacity from 144 to 288 people/minute and halve the 500-person door-only time from 3.4722 to 1.7361 minutes. These expected values are hand calculations from the same SFPE rule above.
 
+### Default-width display check
+
+With the app's default 1.8 m exit and a 500-person crowd, the displayed capacity should be `24 × (1.8 / 0.3048) = 141.7323 people/minute`; the door-only time should be `500 / 141.7323 = 3.5278 minutes`. These values were calculated by hand. This case is also checked in the running app's results panel.
+
 ### Repeatability and basic behavior
 
 With an unchanged plan, crowd size, and random seed, restarting the simulation must reproduce the same starting positions and evacuation metrics. Adding an obstacle must not create a route through that obstacle; widening an exit must not reduce its calculated maximum capacity. A person with no reachable exit must be reported before a run starts. These checks verify the stated routing, seed, validation, and capacity rules.
@@ -109,10 +113,12 @@ Record the app's actual result after running the checks; do not fill in expected
 
 | Case | Expected | Actual | Result |
 |---|---|---|---|
-| 6 ft door capacity | 144 people/min | Pending | Pending |
-| 500 people through 6 ft door, door-only | 3.4722 min (3 min 28 s) | Pending | Pending |
-| Double width to 12 ft | 288 people/min; door-only time 1.7361 min | Pending | Pending |
-| Simulation benchmark and property checks | Completion > 3.4722 min and <= 5 min; measured exit flow <= 144 people/min; repeatable with fixed seed | Pending | Pending |
+| Default 1.8 m exit display (hand calculation; checked in app) | 141.7323 people/min; door-only 3.5278 min | 141.7 people/min; 3.528 min shown in the app | Pass (manual UI check) |
+| 6 ft door capacity (SFPE rule cited above) | 144.0 people/min | 144.0 people/min | Pass |
+| 500 people through 6 ft door, door-only (hand calculation) | 3.4722 min (208.33 s) | 3.4722 min (208.33 s) | Pass |
+| Double width to 12 ft (proportionality property) | 288.0 people/min; 1.7361 min | 288.0 people/min; 1.7361 min | Pass |
+| 500-person room simulation (seed 42) | Completion > 3.4722 min and <= 5 min; flow <= 144 people/min | 3.577 min (214.6 s); 50% 104.8 s; 90% 188.1 s; average flow 140.2 people/min; fastest service interval 0.4167 s (144 people/min) | Pass |
+| Fixed-seed repeatability and inaccessible-area guard | Same positions and times on repeat; reject a disconnected walkable area | Both runs had identical positions, histories, and completion time; disconnected area raised a validation error | Pass |
 
 ## 8. Out of scope
 

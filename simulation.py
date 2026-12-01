@@ -134,6 +134,7 @@ class Simulation:
         self.exit_first_time: list[float | None] = [None for _ in plan.exits]
         self.exit_last_time: list[float | None] = [None for _ in plan.exits]
         self.exit_ready_at: list[float | None] = [None for _ in plan.exits]
+        self.exit_times: list[list[float]] = [[] for _ in plan.exits]
 
         self.blocked = self._build_blocked_cells()
         self.exit_cells = [self._door_cells(item) for item in plan.exits]
@@ -338,16 +339,18 @@ class Simulation:
                 continue
             queue.sort(key=lambda person: (person.queued_at_s or 0.0, person.identifier))
             rate = self.exit_capacity(exit_index) / 60.0
-            interval = math.ceil((1.0 / rate) / DT_S - 1e-12) * DT_S
+            interval = 1.0 / rate
             if self.exit_ready_at[exit_index] is None:
                 self.exit_ready_at[exit_index] = queue[0].queued_at_s + interval
             while queue and self.time_s + 1e-9 >= self.exit_ready_at[exit_index]:
                 person = queue.pop(0)
                 removed.add(person.identifier)
                 self.exit_counts[exit_index] += 1
+                service_time = self.exit_ready_at[exit_index]
+                self.exit_times[exit_index].append(service_time)
                 if self.exit_first_time[exit_index] is None:
-                    self.exit_first_time[exit_index] = self.time_s
-                self.exit_last_time[exit_index] = self.time_s
+                    self.exit_first_time[exit_index] = service_time
+                self.exit_last_time[exit_index] = service_time
                 self.exit_ready_at[exit_index] += interval
             if not queue:
                 self.exit_ready_at[exit_index] = None
