@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import copy
-import json
 import math
 import os
 from pathlib import Path
@@ -23,6 +22,7 @@ from simulation import (
     door_only_time_minutes,
     exit_capacity_people_per_min,
 )
+from scenario_store import load_scenarios, write_scenarios
 
 
 APP_NAME = "Stadium Evacuation"
@@ -87,8 +87,12 @@ class EvacuationApp(tk.Tk):
         self._scale = 1.0
         self._origin_x = 0.0
         self._origin_y = 0.0
+        self._zoom_factor = 1.0
+        self._pan_offset = [0.0, 0.0]
         self._drag_start: tuple[float, float] | None = None
         self._preview_id: int | None = None
+        self._edit_origin: Any = None
+        self._edit_action: str | None = None
         self._selected: tuple[str, int] | None = None
         self._selected_exit: int | None = 0
         self._region: Rect | None = None
@@ -176,12 +180,12 @@ class EvacuationApp(tk.Tk):
         self.canvas.grid(row=1, column=0, sticky="nsew")
         legend = ttk.Frame(left, style="Card.TFrame", padding=(5, 6, 5, 0))
         legend.grid(row=2, column=0, sticky="ew")
-        ttk.Label(legend, text="● People", foreground="#157a5a", background="#ffffff").pack(side="left", padx=7)
-        ttk.Label(legend, text="● Queuing", foreground="#d48120", background="#ffffff").pack(side="left", padx=7)
+        ttk.Label(legend, text="● Moving", foreground="#157a5a", background="#ffffff").pack(side="left", padx=7)
+        ttk.Label(legend, text="■ Queuing", foreground="#d48120", background="#ffffff").pack(side="left", padx=7)
         ttk.Label(legend, text="■ Seats / obstacles", foreground="#495564", background="#ffffff").pack(side="left", padx=7)
         ttk.Label(legend, text="━ Exit", foreground="#1876b7", background="#ffffff").pack(side="left", padx=7)
 
-        right = ttk.Frame(body, width=350)
+        right = ttk.Frame(body, width=390)
         right.grid(row=0, column=1, sticky="nsew")
         right.grid_propagate(False)
         right.columnconfigure(0, weight=1)
@@ -243,7 +247,7 @@ class EvacuationApp(tk.Tk):
         columns = ("width", "max", "out", "avg")
         self.exit_tree = ttk.Treeview(exit_card, columns=columns, show="headings", height=3)
         for column, heading, width in (
-            ("width", "Width", 60), ("max", "Max/min", 75), ("out", "Out", 45), ("avg", "Avg/min", 70)
+            ("width", "Width (m / ft)", 126), ("max", "Max/min", 75), ("out", "Out", 45), ("avg", "Avg/min", 70)
         ):
             self.exit_tree.heading(column, text=heading)
             self.exit_tree.column(column, width=width, anchor="center", stretch=False)
@@ -257,15 +261,17 @@ class EvacuationApp(tk.Tk):
 
         actions = ttk.Frame(right, style="Card.TFrame", padding=10)
         actions.grid(row=4, column=0, sticky="nsew")
-        ttk.Button(actions, text="Save scenario", command=self._save_scenario).pack(fill="x", pady=2)
-        ttk.Button(actions, text="Load scenario", command=self._load_scenario_dialog).pack(fill="x", pady=2)
+        self.save_button = ttk.Button(actions, text="Save scenario", command=self._save_scenario)
+        self.save_button.pack(fill="x", pady=2)
+        self.load_button = ttk.Button(actions, text="Load scenario", command=self._load_scenario_dialog)
+        self.load_button.pack(fill="x", pady=2)
         self.compare_button = ttk.Button(actions, text="Compare saved runs", command=self._compare_scenarios)
         self.compare_button.pack(fill="x", pady=2)
         self.export_button = ttk.Button(actions, text="Export PDF report", command=self._export_pdf, state="disabled")
         self.export_button.pack(fill="x", pady=2)
         ttk.Label(
             actions,
-            text="Door flow uses 24 people/min/ft as a rule of thumb.",
+            text="Door flow uses 24 people/min/ft as a rule of thumb. Reports and saved-scenario controls are optional features.",
             wraplength=300,
             style="Hint.TLabel",
         ).pack(anchor="w", pady=(7, 0))
@@ -330,6 +336,11 @@ class EvacuationApp(tk.Tk):
                 wall.y1 *= sy
             for exit_item in self.plan.exits:
                 exit_item.position_m *= sx if exit_item.side in ("north", "south") else sy
+            if self._region:
+                self._region.x0 *= sx
+                self._region.x1 *= sx
+                self._region.y0 *= sy
+                self._region.y1 *= sy
             self.plan.width_m = width
             self.plan.height_m = height
             self._invalidate_run()
@@ -395,9 +406,9 @@ class EvacuationApp(tk.Tk):
         self._scale = min(
             (width - 2 * margin) / self.plan.width_m,
             (height - 2 * margin) / self.plan.height_m,
-        )
-        self._origin_x = (width - self.plan.width_m * self._scale) / 2
-        self._origin_y = (height - self.plan.height_m * self._scale) / 2
+        ) * self._zoom_factor
+        self._origin_x = (width - self.plan.width_m * self._scale) / 2 + self._pan_offset[0]
+        self._origin_y = (height - self.plan.height_m * self._scale) / 2 + self._pan_offset[1]
 
     def _refresh_canvas(self) -> None:
         if not hasattr(self, "canvas"):
@@ -445,7 +456,14 @@ class EvacuationApp(tk.Tk):
                 cx, cy = self._world_to_canvas(x, y)
                 radius = 2.2 if self._scale > 14 else 1.6
                 color = "#d48120" if person.identifier in queued else "#157a5a"
-                self.canvas.create_oval(cx - radius, cy - radius, cx + radius, cy + radius, fill=color, outline="")
+                if person.identifier in queued:
+                    self.canvas.create_rectangle(
+                        cx - radius, cy - radius, cx + radius, cy + radius, fill=color, outline=""
+                    )
+                else:
+                    self.canvas.create_oval(
+                        cx - radius, cy - radius, cx + radius, cy + radius, fill=color, outline=""
+                    )
         self.canvas.create_text(
             x0 + 5, y0 - 12, text=f"{self.plan.width_m:g} m × {self.plan.height_m:g} m",
             anchor="w", fill="#43515d",
@@ -493,6 +511,20 @@ class EvacuationApp(tk.Tk):
             self.status_var.set(f"Added exit {self.plan.exits[-1].identifier} on the {side} boundary.")
         elif tool == "Select":
             self._select_at(x, y)
+            if self._selected is not None:
+                self._drag_start = (x, y)
+                kind, index = self._selected
+                elements = {
+                    "obstacle": self.plan.obstacles,
+                    "wall": self.plan.walls,
+                    "exit": self.plan.exits,
+                }
+                self._edit_origin = copy.deepcopy(elements[kind][index])
+                self._edit_action = "move"
+                if kind == "obstacle":
+                    rect = self._edit_origin.normalized()
+                    if math.hypot(rect.x1 - x, rect.y1 - y) <= 0.6:
+                        self._edit_action = "resize"
         else:
             self._drag_start = (x, y)
             self._preview_id = self.canvas.create_rectangle(
@@ -500,7 +532,44 @@ class EvacuationApp(tk.Tk):
             )
 
     def _canvas_drag(self, event: tk.Event) -> None:
-        if self._drag_start is None or self._preview_id is None:
+        if self._drag_start is None:
+            return
+        if self._preview_id is None and self.tool_var.get() == "Select" and self._selected is not None:
+            x, y = self._canvas_to_world(event.x, event.y)
+            dx, dy = x - self._drag_start[0], y - self._drag_start[1]
+            kind, index = self._selected
+            origin = self._edit_origin
+            if kind == "obstacle":
+                rect = origin.normalized()
+                if self._edit_action == "resize":
+                    self.plan.obstacles[index] = Rect(
+                        rect.x0, rect.y0,
+                        min(self.plan.width_m, max(rect.x0 + CELL_M, rect.x1 + dx)),
+                        min(self.plan.height_m, max(rect.y0 + CELL_M, rect.y1 + dy)),
+                    )
+                else:
+                    dx = min(max(dx, -rect.x0), self.plan.width_m - rect.x1)
+                    dy = min(max(dy, -rect.y0), self.plan.height_m - rect.y1)
+                    self.plan.obstacles[index] = Rect(
+                        rect.x0 + dx, rect.y0 + dy, rect.x1 + dx, rect.y1 + dy
+                    )
+            elif kind == "wall":
+                min_x, max_x = sorted((origin.x0, origin.x1))
+                min_y, max_y = sorted((origin.y0, origin.y1))
+                dx = min(max(dx, -min_x), self.plan.width_m - max_x)
+                dy = min(max(dy, -min_y), self.plan.height_m - max_y)
+                self.plan.walls[index] = Wall(
+                    origin.x0 + dx, origin.y0 + dy, origin.x1 + dx, origin.y1 + dy
+                )
+            else:
+                item = copy.deepcopy(origin)
+                item.position_m += dx if item.side in ("north", "south") else dy
+                limit = self.plan.width_m if item.side in ("north", "south") else self.plan.height_m
+                item.position_m = min(max(item.position_m, 0.0), limit)
+                self.plan.exits[index] = item
+            self._refresh_canvas()
+            return
+        if self._preview_id is None:
             return
         start_x, start_y = self._world_to_canvas(*self._drag_start)
         self.canvas.coords(self._preview_id, start_x, start_y, event.x, event.y)
@@ -514,6 +583,25 @@ class EvacuationApp(tk.Tk):
             self.canvas.delete(self._preview_id)
         self._preview_id = None
         self._drag_start = None
+        if self.tool_var.get() == "Select" and self._selected is not None:
+            self._edit_origin = None
+            self._edit_action = None
+            self._update_exit_width_field()
+            self._invalidate_run()
+            self._refresh_canvas()
+            self._refresh_results()
+            self.status_var.set("Plan element moved or resized.")
+            return
+        self._edit_origin = None
+        self._edit_action = None
+        start = (
+            min(max(start[0], 0.0), self.plan.width_m),
+            min(max(start[1], 0.0), self.plan.height_m),
+        )
+        end = (
+            min(max(end[0], 0.0), self.plan.width_m),
+            min(max(end[1], 0.0), self.plan.height_m),
+        )
         x0, x1 = sorted((start[0], end[0]))
         y0, y1 = sorted((start[1], end[1]))
         tool = self.tool_var.get()
@@ -719,8 +807,7 @@ class EvacuationApp(tk.Tk):
             for exit_item in self.plan.exits
         ]
         for row in summaries:
-            width_display = row["width_m"] * self._unit_factor()
-            width_text = f'{width_display:.2f} {self.units_var.get()}'
+            width_text = f'{row["width_m"]:.2f} m / {row["width_m"] / M_PER_FOOT:.2f} ft'
             avg = row["average_people_min"]
             avg_text = f"{avg:.1f}" if isinstance(avg, (int, float)) else "—"
             self.exit_tree.insert(
@@ -762,17 +849,27 @@ class EvacuationApp(tk.Tk):
             canvas.create_line(*points, fill="#1779a5", width=2, smooth=False)
         elif points:
             canvas.create_oval(points[0] - 2, points[1] - 2, points[0] + 2, points[1] + 2, fill="#1779a5")
+        if self._sim:
+            for fraction, color, label in ((0.5, "#a84d9b", "50%"), (0.9, "#d48120", "90%")):
+                marker_time = self._sim.percentile_time_s(fraction)
+                if marker_time is None:
+                    continue
+                marker_x = left + (right - left) * marker_time / max_time
+                marker_remaining = self._sim.people_count - math.ceil(fraction * self._sim.people_count)
+                marker_y = bottom - (bottom - top) * marker_remaining / max_people
+                canvas.create_oval(
+                    marker_x - 3, marker_y - 3, marker_x + 3, marker_y + 3,
+                    fill=color, outline="#ffffff",
+                )
+                canvas.create_text(marker_x + 3, marker_y - 8, text=label, anchor="w", fill=color, font=("TkDefaultFont", 8))
+            if self._sim.completed:
+                canvas.create_oval(
+                    right - 4, bottom - 4, right + 2, bottom + 2,
+                    fill="#37424d", outline="#ffffff",
+                )
 
     def _zoom(self, factor: float) -> None:
-        # Recompute the fit at a bounded scale by adjusting the current transform.
-        center_x = self.canvas.winfo_width() / 2
-        center_y = self.canvas.winfo_height() / 2
-        old_scale = self._scale
-        new_scale = max(2.0, min(80.0, old_scale * factor))
-        world_x, world_y = self._canvas_to_world(center_x, center_y)
-        self._scale = new_scale
-        self._origin_x = center_x - world_x * new_scale
-        self._origin_y = center_y - world_y * new_scale
+        self._zoom_factor = max(0.6, min(4.0, self._zoom_factor * factor))
         self._refresh_canvas()
 
     def _mouse_wheel(self, event: tk.Event) -> None:
@@ -784,8 +881,8 @@ class EvacuationApp(tk.Tk):
 
     def _pan(self, event: tk.Event) -> None:
         dx, dy = event.x - self._pan_x, event.y - self._pan_y
-        self._origin_x += dx
-        self._origin_y += dy
+        self._pan_offset[0] += dx
+        self._pan_offset[1] += dy
         self._pan_x, self._pan_y = event.x, event.y
         self._refresh_canvas()
 
@@ -795,21 +892,13 @@ class EvacuationApp(tk.Tk):
     def _load_scenarios(self) -> None:
         path = self._storage_path()
         try:
-            if path.exists():
-                data = json.loads(path.read_text(encoding="utf-8"))
-                self._scenario_records = data if isinstance(data, list) else []
-            else:
-                self._scenario_records = []
-        except (OSError, json.JSONDecodeError) as exc:
+            self._scenario_records = load_scenarios(path)
+        except (OSError, ValueError) as exc:
             self._scenario_records = []
             self.status_var.set(f"Could not read saved scenarios: {exc}")
 
     def _write_scenarios(self) -> None:
-        path = self._storage_path()
-        path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = path.with_suffix(".tmp")
-        temporary.write_text(json.dumps(self._scenario_records, indent=2), encoding="utf-8")
-        temporary.replace(path)
+        write_scenarios(self._storage_path(), self._scenario_records)
 
     def _save_scenario(self) -> None:
         if self._last_run_snapshot is None:
@@ -858,19 +947,89 @@ class EvacuationApp(tk.Tk):
         if not self._scenario_records:
             messagebox.showinfo("No scenarios", "There are no saved scenarios on this computer.", parent=self)
             return
-        choices = [item.get("name", "Unnamed") for item in self._scenario_records]
-        name = simpledialog.askstring(
-            "Load scenario", "Type the name to load:\n" + "\n".join(f"• {choice}" for choice in choices), parent=self
-        )
-        if name is None:
-            return
-        record = next(
-            (item for item in self._scenario_records if item.get("name", "").casefold() == name.strip().casefold()),
-            None,
-        )
-        if record is None:
-            messagebox.showerror("Not found", "No saved scenario has that name.", parent=self)
-            return
+        dialog = tk.Toplevel(self)
+        dialog.title("Saved scenarios")
+        dialog.transient(self)
+        dialog.grab_set()
+        dialog.geometry("440x360")
+        ttk.Label(dialog, text="Saved scenarios on this computer").pack(anchor="w", padx=12, pady=(12, 4))
+        listing = tk.Listbox(dialog, exportselection=False, activestyle="dotbox")
+        listing.pack(fill="both", expand=True, padx=12, pady=4)
+
+        def refresh(selected: int = 0) -> None:
+            listing.delete(0, "end")
+            for record in self._scenario_records:
+                status = "completed run" if record.get("run") else "settings only"
+                listing.insert("end", f"{record.get('name', 'Unnamed')} — {status}")
+            if self._scenario_records:
+                listing.selection_set(min(selected, len(self._scenario_records) - 1))
+
+        def selected_index() -> int | None:
+            selection = listing.curselection()
+            return int(selection[0]) if selection else None
+
+        def load_selected() -> None:
+            index = selected_index()
+            if index is None:
+                return
+            record = copy.deepcopy(self._scenario_records[index])
+            dialog.destroy()
+            self._restore_scenario(record)
+
+        def rename_selected() -> None:
+            index = selected_index()
+            if index is None:
+                return
+            old_name = self._scenario_records[index].get("name", "")
+            new_name = simpledialog.askstring("Rename scenario", "New scenario name:", initialvalue=old_name, parent=dialog)
+            if new_name is None:
+                return
+            new_name = new_name.strip()
+            if not 1 <= len(new_name) <= 40:
+                messagebox.showerror("Invalid name", "Scenario name must contain 1–40 characters.", parent=dialog)
+                return
+            if any(
+                item.get("name", "").casefold() == new_name.casefold()
+                for other_index, item in enumerate(self._scenario_records)
+                if other_index != index
+            ):
+                messagebox.showerror("Name exists", "Choose a unique scenario name.", parent=dialog)
+                return
+            self._scenario_records[index]["name"] = new_name
+            try:
+                self._write_scenarios()
+            except OSError as exc:
+                self._scenario_records[index]["name"] = old_name
+                messagebox.showerror("Rename failed", f"Could not save the new name:\n{exc}", parent=dialog)
+                return
+            refresh(index)
+
+        def delete_selected() -> None:
+            index = selected_index()
+            if index is None:
+                return
+            name = self._scenario_records[index].get("name", "Unnamed")
+            if not messagebox.askyesno("Delete scenario", f"Delete “{name}” from this computer?", parent=dialog):
+                return
+            removed = self._scenario_records.pop(index)
+            try:
+                self._write_scenarios()
+            except OSError as exc:
+                self._scenario_records.insert(index, removed)
+                messagebox.showerror("Delete failed", f"Could not update saved scenarios:\n{exc}", parent=dialog)
+                return
+            refresh(max(0, index - 1))
+
+        buttons = ttk.Frame(dialog, padding=(12, 4, 12, 12))
+        buttons.pack(fill="x")
+        ttk.Button(buttons, text="Load", command=load_selected).pack(side="left")
+        ttk.Button(buttons, text="Rename", command=rename_selected).pack(side="left", padx=5)
+        ttk.Button(buttons, text="Delete", command=delete_selected).pack(side="left")
+        ttk.Button(buttons, text="Close", command=dialog.destroy).pack(side="right")
+        listing.bind("<Double-Button-1>", lambda _event: load_selected())
+        refresh()
+
+    def _restore_scenario(self, record: dict[str, Any]) -> None:
         try:
             self.plan = FloorPlan.from_dict(record["plan"])
             self.people_var.set(str(record["people"]))
@@ -907,7 +1066,7 @@ class EvacuationApp(tk.Tk):
         dialog.title("Compare saved evacuations")
         dialog.transient(self)
         dialog.grab_set()
-        dialog.geometry("660x310")
+        dialog.geometry("760x360")
         names = [item["name"] for item in completed]
         left_var, right_var = tk.StringVar(value=names[0]), tk.StringVar(value=names[1])
         ttk.Label(dialog, text="Choose two completed scenarios").pack(anchor="w", padx=14, pady=(14, 4))
@@ -915,15 +1074,26 @@ class EvacuationApp(tk.Tk):
         selectors.pack(fill="x", padx=14)
         ttk.Combobox(selectors, textvariable=left_var, values=names, state="readonly").pack(side="left", expand=True, fill="x", padx=(0, 6))
         ttk.Combobox(selectors, textvariable=right_var, values=names, state="readonly").pack(side="left", expand=True, fill="x", padx=(6, 0))
-        output = tk.Text(dialog, height=11, wrap="word", state="disabled")
-        output.pack(fill="both", expand=True, padx=14, pady=10)
+        comparison = ttk.Treeview(dialog, columns=("metric", "first", "second"), show="headings", height=7)
+        comparison.heading("metric", text="Metric")
+        comparison.column("metric", width=180, anchor="w")
+        comparison.column("first", width=250, anchor="center")
+        comparison.column("second", width=250, anchor="center")
+        comparison.pack(fill="both", expand=True, padx=14, pady=10)
+        warning = ttk.Label(dialog, wraplength=700)
+        warning.pack(anchor="w", padx=14, pady=(0, 10))
 
         def update_comparison(*_args: object) -> None:
             a = next(item for item in completed if item["name"] == left_var.get())
             b = next(item for item in completed if item["name"] == right_var.get())
+            comparison.heading("first", text=a["name"])
+            comparison.heading("second", text=b["name"])
+            for row in comparison.get_children():
+                comparison.delete(row)
+            if a["name"] == b["name"]:
+                warning.configure(text="Select two different saved runs to compare.")
+                return
             summary_a, summary_b = a["run"], b["run"]
-            settings_a = (a["people"], a["speed"], a["plan"])
-            settings_b = (b["people"], b["speed"], b["plan"])
             warnings = []
             if a["people"] != b["people"]:
                 warnings.append("crowd sizes differ")
@@ -931,21 +1101,21 @@ class EvacuationApp(tk.Tk):
                 warnings.append("walking speeds differ")
             if a["plan"] != b["plan"]:
                 warnings.append("floor plans or exits differ")
-            text = (
-                f"{a['name']}: total {_format_duration(summary_a['time_s'])}, "
-                f"50% {_format_duration(summary_a['time_50_s'])}, "
-                f"90% {_format_duration(summary_a['time_90_s'])}; "
-                f"exit counts {self._exit_count_text(summary_a)}.\n\n"
-                f"{b['name']}: total {_format_duration(summary_b['time_s'])}, "
-                f"50% {_format_duration(summary_b['time_50_s'])}, "
-                f"90% {_format_duration(summary_b['time_90_s'])}; "
-                f"exit counts {self._exit_count_text(summary_b)}.\n\n"
-                f"Comparison: {', '.join(warnings) if warnings else 'same crowd size, speed, and plan'}."
+            rows = (
+                ("People", str(a["people"]), str(b["people"])),
+                ("Walking speed", f"{a['speed']:.2f} m/s", f"{b['speed']:.2f} m/s"),
+                ("Total evacuation", _format_duration(summary_a["time_s"]), _format_duration(summary_b["time_s"])),
+                ("50% out", _format_duration(summary_a["time_50_s"]), _format_duration(summary_b["time_50_s"])),
+                ("90% out", _format_duration(summary_a["time_90_s"]), _format_duration(summary_b["time_90_s"])),
+                ("Door-only lower bound", f"{summary_a['door_only_time_minutes']:.3f} min",
+                 f"{summary_b['door_only_time_minutes']:.3f} min"),
+                ("Exit usage", self._exit_count_text(summary_a), self._exit_count_text(summary_b)),
             )
-            output.configure(state="normal")
-            output.delete("1.0", "end")
-            output.insert("1.0", text)
-            output.configure(state="disabled")
+            for row in rows:
+                comparison.insert("", "end", values=row)
+            warning.configure(
+                text=f"Settings differ: {', '.join(warnings)}." if warnings else "Crowd size, speed, and floor plan match."
+            )
 
         left_var.trace_add("write", update_comparison)
         right_var.trace_add("write", update_comparison)
@@ -980,13 +1150,13 @@ class EvacuationApp(tk.Tk):
             return
         self.status_var.set(f"Report exported to {path}.")
 
-    def _write_pdf(self, path: Path, snapshot: dict[str, Any]) -> None:
+    @staticmethod
+    def _write_pdf(path: Path, snapshot: dict[str, Any]) -> None:
         from reportlab.lib import colors
         from reportlab.lib.pagesizes import letter
         from reportlab.lib.styles import getSampleStyleSheet
         from reportlab.lib.units import inch
         from reportlab.platypus import (
-            Image,
             Paragraph,
             SimpleDocTemplate,
             Spacer,
@@ -1003,8 +1173,10 @@ class EvacuationApp(tk.Tk):
             Spacer(1, 10),
         ]
         minutes = snapshot["time_s"] / 60
+        plan = FloorPlan.from_dict(snapshot["plan"])
         story.append(
             Paragraph(
+                f"Floor: {plan.width_m:.2f} × {plan.height_m:.2f} m<br/>"
                 f"People: {snapshot['people_count']} &nbsp;&nbsp; "
                 f"Walking speed: {snapshot['walking_speed_m_s']:.2f} m/s &nbsp;&nbsp; "
                 f"Seed: {snapshot['seed']}<br/>"
@@ -1016,7 +1188,6 @@ class EvacuationApp(tk.Tk):
             )
         )
         story.append(Spacer(1, 10))
-        plan = FloorPlan.from_dict(snapshot["plan"])
         drawing = Drawing(450, 180)
         sx = 410 / plan.width_m
         sy = 145 / plan.height_m
@@ -1031,7 +1202,6 @@ class EvacuationApp(tk.Tk):
                              20 + wall.x1 * sx, 20 + wall.y1 * sy,
                              strokeColor=colors.black, strokeWidth=3))
         for exit_item in plan.exits:
-            start, end = self._exit_canvas_segment(exit_item)
             # Report diagram is independent of the current canvas zoom.
             if exit_item.side in ("north", "south"):
                 y = 20 if exit_item.side == "north" else 20 + plan.height_m * sy
@@ -1058,7 +1228,7 @@ class EvacuationApp(tk.Tk):
             stride = max(1, len(history) // 200)
             for time_s, remaining in history[::stride]:
                 points.append((left + plot_w * float(time_s) / max_t,
-                               bottom + plot_h * (max_n - int(remaining)) / max_n))
+                               bottom + plot_h * int(remaining) / max_n))
             for p1, p2 in zip(points, points[1:]):
                 plot.add(Line(*p1, *p2, strokeColor=colors.HexColor("#1779a5"), strokeWidth=1.5))
             plot.add(String(left, 6, "0", fontSize=8))
