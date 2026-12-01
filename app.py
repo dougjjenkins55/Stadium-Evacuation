@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import copy
+from datetime import date
 import math
 import os
 from pathlib import Path
@@ -1165,7 +1166,9 @@ class EvacuationApp(tk.Tk):
         )
         from reportlab.graphics.shapes import Drawing, Line, Rect as PDFRect, String
 
-        doc = SimpleDocTemplate(str(path), pagesize=letter, rightMargin=0.55 * inch, leftMargin=0.55 * inch)
+        doc = SimpleDocTemplate(
+            str(path), pagesize=letter, rightMargin=0.55 * inch, leftMargin=0.55 * inch, pageCompression=0
+        )
         styles = getSampleStyleSheet()
         story: list[Any] = [
             Paragraph("Stadium Evacuation Run Report", styles["Title"]),
@@ -1176,6 +1179,7 @@ class EvacuationApp(tk.Tk):
         plan = FloorPlan.from_dict(snapshot["plan"])
         story.append(
             Paragraph(
+                f"Generated: {date.today().isoformat()}<br/>"
                 f"Floor: {plan.width_m:.2f} × {plan.height_m:.2f} m<br/>"
                 f"People: {snapshot['people_count']} &nbsp;&nbsp; "
                 f"Walking speed: {snapshot['walking_speed_m_s']:.2f} m/s &nbsp;&nbsp; "
@@ -1236,11 +1240,12 @@ class EvacuationApp(tk.Tk):
             plot.add(String(1, bottom + plot_h - 2, str(max_n), fontSize=8))
         story.extend((Paragraph("People remaining over time", styles["Heading2"]), plot, Spacer(1, 8)))
 
-        rows = [["Exit", "Width (m)", "Max flow (people/min)", "Evacuated", "Avg flow (people/min)"]]
+        rows = [["Exit", "Width (m / ft)", "Max flow (people/min)", "Evacuated", "Avg flow (people/min)"]]
         for item in snapshot["exit_summaries"]:
             avg = item["average_people_min"]
             rows.append([
-                str(item["id"]), f"{item['width_m']:.2f}", f"{item['capacity_people_min']:.1f}",
+                str(item["id"]), f"{item['width_m']:.2f} / {item['width_m'] / M_PER_FOOT:.2f}",
+                f"{item['capacity_people_min']:.1f}",
                 str(item["people_out"]), f"{avg:.1f}" if avg is not None else "—",
             ])
         table = Table(rows, repeatRows=1)
