@@ -15,7 +15,7 @@ All distances are entered in metres by default; a units switch changes displayed
 | Input | Units and range | Default | Control |
 |---|---|---|---|
 | Floor width and height | m; each 5–200 m | 40 m × 25 m | Number fields; changing either resizes the editable plan |
-| Plan elements | Position and dimensions in m; within the floor boundary | Sample plan with one exit and one seat-block obstacle | Canvas editor: draw wall segments, place/remove exits, and draw rectangular obstacles (including seat blocks/rows); select, drag, and resize elements |
+| Plan elements | Position and dimensions in m; within the floor boundary | Sample plan with one exit and one seat-block obstacle | Canvas editor: draw wall segments, create exits as openings in a boundary or wall, and draw rectangular obstacles (including seat blocks/rows); select, move, resize, or delete elements |
 | Exit clear width | m; 0.6–6 m per exit | 1.8 m | Select an exit and edit its width in a number field |
 | Crowd size | people; integer 100–2,000 | 500 | Number field or slider |
 | Crowd placement | Random across walkable space, or user-drawn region(s) | Random across walkable space | Radio buttons; “Draw region” canvas tool for region placement |
@@ -23,30 +23,31 @@ All distances are entered in metres by default; a units switch changes displayed
 | Free walking speed | m/s; 0.3–2.0 m/s | 1.2 m/s | Number field |
 | Simulation time step | s; fixed at 0.1 s | 0.1 s | Display-only advanced setting in the first release |
 | Display units | m or ft | m | Units toggle |
+| Saved scenario name | 1–40 characters | “Scenario 1” | Text field shown when saving; names must be unique, with an option to replace an existing scenario |
 
-Walls and obstacles are impassable; exits are openings in the room boundary or in a wall. Crowd placement excludes walls, obstacles, and exit openings. If a placement region contains insufficient walkable area for the selected crowd, the app explains the problem and asks the user to enlarge the region or reduce the crowd.
+Walls and obstacles are impassable; exits are openings in the room boundary or in a wall. Crowd placement excludes walls, obstacles, and exit openings. The editor must reject exits that do not connect to walkable interior space and warn when an obstacle or wall leaves any person without a route to an exit. If a placement region contains insufficient walkable area for the selected crowd, the app explains the problem and asks the user to enlarge the region or reduce the crowd.
 
 ## 3. Calculations
 
 ### Space, routing, and movement
 
-- Represent the floor as a walkability grid with 0.25 m cells. Mark walls, obstacles, and cells outside the floor as blocked; mark exit openings as exit cells.
-- For each person, calculate a shortest walkable route to each exit using grid pathfinding. Assign the person to the exit with the shortest route. Break equal-distance ties by choosing the exit with the shorter current queue, then by exit identifier. Recalculate an assignment if its route becomes blocked or its exit is unavailable.
-- Move people along their routes in 0.1 s simulation steps. Let `v0` be the entered free walking speed in m/s and `rho` be the number of people per square metre within 1 m of a person. The target speed is `v = v0 × max(0.1, 1 - rho/5)`, in m/s. People cannot pass through blocked cells or one another; when there is no space to advance, they wait and form a queue.
-- A person is evacuated when they cross an exit. People waiting for the same exit are served first-in, first-out.
+- Represent the floor as a walkability grid with 0.25 m cells. Mark walls, obstacles, and cells outside the floor as blocked; represent each exit by its clear-width opening and adjacent interior cells. Use the same geometry for crowd placement, routing, and animation.
+- Place people uniformly at random without overlap in the walkable cells of the selected region or union of regions; use the seed to make positions reproducible. For each person, calculate shortest walkable paths to all reachable exits using 8-direction grid pathfinding, with diagonal moves allowed only when both adjacent orthogonal cells are walkable. Assign the person to the exit with the shortest path; break equal-distance ties by the fewest people already assigned to that exit, then by stable exit identifier. The assignment remains fixed for the run, so people do not switch to a farther exit as queues change. Before the run, report any people with no reachable exit and prevent the simulation from starting.
+- Move people along their assigned paths in 0.1 s simulation steps. Let `v0` be the entered free walking speed in m/s. Let `rho` be the number of other people within 1 m divided by the area of a 1 m radius circle, `pi × (1 m)^2`, giving local density in people/m^2. The target speed is `v = v0 × max(0.1, 1 - rho/5)`, in m/s. Each person occupies one grid cell at a time; people cannot occupy the same cell or enter blocked cells. If the next position is occupied, they wait. This creates queues and slows movement near crowded areas.
+- A person is evacuated when they cross the exit opening. People waiting for the same exit are served first-in, first-out.
 
 ### Exit capacity
 
 - Use the SFPE Handbook of Fire Protection Engineering rule of thumb of 24 people per minute per foot of clear door width as the maximum flow capacity. This is a maximum, not a guaranteed real-world rate.
 - For exit `i`, let `wi` be its clear width in metres. Convert width to feet with `wi_ft = wi / 0.3048`. Its capacity is `Ci = 24 × wi_ft` people/minute, or `Ci = (24 × wi_ft)/60` people/second.
-- Maintain a fractional service credit per exit. Add `Ci × dt` credit each simulation step, where `dt = 0.1 s`; when credit is at least one, allow the next queued person to exit and subtract one credit. Credit is capped at one person so an empty exit does not build up advance service. Door capacity therefore limits the flow even when the approach is crowded with people.
+- Let `Ci_s = Ci/60` be the exit capacity in people/second and `dt = 0.1 s`. While an exit queue is non-empty, add `Ci_s × dt` to its service credit. When credit reaches at least one, let the next queued person exit and subtract one credit. Do not accumulate credit while the queue is empty; reset it to zero when the queue empties. This prevents a person arriving at an unused exit from receiving a pre-earned instant service and ensures the door cannot exceed its stated capacity.
 
 ### Evacuation metrics
 
 - Record simulation time `t` in seconds from the start. Let `N` be the initial crowd and `E(t)` the cumulative number evacuated by time `t`.
 - Evacuation time is the first time at which `E(t) = N`.
-- The 50% and 90% times are the first times at which `E(t) >= ceil(0.50 × N)` and `E(t) >= ceil(0.90 × N)`, respectively.
-- Also calculate an idealized door-only lower bound for each exit: `N / sum(Ci)`, in minutes, for the current total clear exit capacity. This bound assumes all exits can be used simultaneously and no time is spent walking to them; the simulation time should not be less than the applicable door-capacity bound.
+- The 50% and 90% times are the first times at which `E(t) >= ceil(0.50 × N)` and `E(t) >= ceil(0.90 × N)`, respectively. Record times at the simulation-step resolution of 0.1 s.
+- Also calculate an idealized door-only lower bound: `Tdoor = N / sum(Ci)`, in minutes, where the sum is the combined maximum capacity of all configured exits. This assumes every person can use any exit and no time is spent walking to one; show it as a theoretical comparison, not a prediction. With the no-pre-earned-service rule, simulated completion cannot beat this capacity bound.
 
 ## 4. Outputs
 
@@ -55,21 +56,21 @@ Walls and obstacles are impassable; exits are openings in the room boundary or i
 - At completion, total evacuation time in minutes and seconds, 50% evacuation time, and 90% evacuation time.
 - A plot of people remaining versus elapsed time, with time in seconds or minutes on the horizontal axis and people in the crowd on the vertical axis. Mark the 50% and 90% points and the completion time.
 - A per-exit summary table with clear width (m and ft), estimated maximum flow (people/min), number evacuated, and average observed flow (people/min).
-- Define average observed flow per exit as the number of people using that exit divided by the elapsed time between its first and last person exiting; show “—” if no one uses the exit.
+- Define average observed flow per exit as the number of people using that exit divided by the elapsed time between its first and last person exiting; show “—” if fewer than two people use the exit, since the interval would be zero or undefined.
 - The idealized door-only lower-bound time, displayed separately and labelled as a capacity calculation rather than a prediction.
 - Controls to pause, resume, restart with the same crowd placement, and create a new placement using the selected seed.
 - Clear validation messages for invalid plans, such as a crowd with no reachable exit.
 
 ## 5. Features
 
-- **Save and compare scenarios:** Save a named scenario in the browser, including its floor plan, crowd settings, random seed, and completed results. Allow users to select two saved scenarios and compare their evacuation times, 50%/90% times, and exit usage side by side. Clearly indicate when compared runs use different crowd sizes or movement settings.
-- **Export a run report:** Download a self-contained PDF report with the floor-plan diagram, simulation settings, evacuation metrics, people-remaining plot, and per-exit summary. Include the capacity-benchmark caveat so exported results are not mistaken for a code-compliance assessment.
+- **Save and compare scenarios:** Save a named scenario in the current browser's local storage, including its floor plan, crowd settings, random seed, starting positions, and completed results. Let users load a saved scenario to restore its plan and settings, rename or delete saved scenarios, and select two completed scenarios to compare evacuation times, 50%/90% times, and exit usage side by side. Show each scenario's settings and clearly flag differences in crowd size, walking speed, or exit layout. No account or cloud sync is required; report storage errors without discarding the current unsaved work.
+- **Export a run report:** Download a self-contained PDF report for a completed run with the floor-plan diagram, simulation settings, evacuation metrics, people-remaining plot, per-exit summary, and generation date. Include the capacity-benchmark caveat so exported results are not mistaken for a code-compliance assessment. If export fails, show an actionable error and preserve the run in the app.
 
 ## 6. Look and feel
 
 The initial view opens to a sample rectangular venue plan with one exit, a small seat-block obstacle, and a 500-person crowd. A brief hint explains that users can edit the plan and press **Run evacuation**.
 
-On desktop, use a two-column layout: the large plan editor and animation on the left, and a control/results panel on the right. Keep **Run**, **Pause**, and **Reset** visible. The results panel changes from live counts to final metrics and the plot when the run completes.
+On desktop, use a two-column layout: the large plan editor and animation on the left, and a control/results panel on the right. Keep **Run**, **Pause**, and **Reset** visible. Provide visible **Save scenario**, **Compare**, and **Export PDF** actions; disable comparison until at least two completed scenarios are saved and report export until a run completes. The results panel changes from live counts to final metrics and the plot when the run completes.
 
 On phones, stack controls and results below the plan, allow the plan to pan and zoom, and make drawing tools selectable from a compact toolbar. Use touch-friendly controls and provide numeric fields as an alternative to precise touch drawing. Keep the plot horizontally scrollable if needed, and do not rely on colour alone to distinguish states.
 
@@ -77,19 +78,19 @@ On phones, stack controls and results below the plan, allow the plan to pan and 
 
 ### Door-capacity benchmark
 
-**Exact inputs:** 500 people; one exit; clear door width 6 ft (1.8288 m); use the handbook maximum flow of 24 people/minute/ft. The benchmark calculation isolates the door bottleneck and does not include walking time.
+**Exact inputs:** 500 people; one unobstructed 40 m × 25 m room; one exit centered on a room boundary with clear width 6 ft (1.8288 m); free walking speed 1.2 m/s; random placement across the walkable room using seed 42. The door-only hand calculation isolates the bottleneck and excludes walking time.
 
 **Expected values:**
 
 - Exit capacity: `24 × 6 = 144 people/minute`.
 - Ideal door-only time: `500 / 144 = 3.4722 minutes`, or approximately **3 minutes 28 seconds**.
-- The displayed door-only lower bound should be 3.4722 minutes (allowing display rounding to 3 decimal places). A complete simulated evacuation with people placed away from the door must take longer than this lower bound because the simulation includes approach travel and queuing. The animated result should be reasonably close for a simple, unobstructed room; it is not expected to equal the capacity-only calculation.
+- The displayed door-only lower bound should be 3.4722 minutes (allowing display rounding to 3 decimal places). The simulated completion time must be greater than this bound because people begin away from the door and must walk to it. For this room and speed, the result should remain within 5 minutes total; the app's run report must show both the simulated time and the 3.4722-minute door-only reference so the added approach time is apparent. The per-exit flow must not exceed 144 people/minute while the queue is continuously served.
 
 **Source:** The 24 people/minute/foot maximum door-flow figure is the commonly used value identified in the project brief as coming from the *SFPE Handbook of Fire Protection Engineering*. The arithmetic above is `people ÷ (people/minute)`. The app must label this as a rule-of-thumb benchmark, not a guaranteed flow rate or building-code determination.
 
 ### Repeatability and basic behavior
 
-With an unchanged plan, crowd size, and random seed, restarting the simulation must reproduce the same starting positions and evacuation metrics. Adding an obstacle must not create a route through that obstacle; widening an exit must not reduce its calculated maximum capacity. These checks verify the stated routing, seed, and capacity rules.
+With an unchanged plan, crowd size, and random seed, restarting the simulation must reproduce the same starting positions and evacuation metrics. Adding an obstacle must not create a route through that obstacle; widening an exit must not reduce its calculated maximum capacity. A person with no reachable exit must be reported before a run starts. These checks verify the stated routing, seed, validation, and capacity rules.
 
 ## 8. Out of scope
 
@@ -98,4 +99,5 @@ With an unchanged plan, crowd size, and random seed, restarting the simulation m
 - Multi-floor buildings, stairs, elevators, ramps with different speeds, doors that open/close during a run, and changing hazards.
 - Calibrated predictions for a specific venue without measured geometry, population behaviour, and validated site-specific data.
 - Importing building/CAD/BIM files, live occupancy feeds, or venue maps from external services.
+- Cloud accounts, cross-device synchronization, or shared scenario libraries.
 - Optimizing exit placement automatically. Users may compare layouts manually; automated optimization may be considered later.
