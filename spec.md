@@ -113,12 +113,12 @@ Record the app's actual result after running the checks; do not fill in expected
 
 | Case | Expected | Actual | Result |
 |---|---|---|---|
-| Default 1.8 m exit display (hand calculation; checked in app) | 141.7323 people/min; door-only 3.5278 min | 141.7 people/min; 3.528 min shown in the app | Pass (manual UI check) |
-| 6 ft door capacity (SFPE rule cited above) | 144.0 people/min | 144.0 people/min | Pass |
-| 500 people through 6 ft door, door-only (hand calculation) | 3.4722 min (208.33 s) | 3.4722 min (208.33 s) | Pass |
-| Double width to 12 ft (proportionality property) | 288.0 people/min; 1.7361 min | 288.0 people/min; 1.7361 min | Pass |
-| 500-person room simulation (seed 42) | Completion > 3.4722 min and <= 5 min; flow <= 144 people/min | 3.577 min (214.6 s); 50% 104.8 s; 90% 188.1 s; average flow 140.2 people/min; fastest service interval 0.4167 s (144 people/min) | Pass |
-| Fixed-seed repeatability and inaccessible-area guard | Same positions and times on repeat; reject a disconnected walkable area | Both runs had identical positions, histories, and completion time; disconnected area raised a validation error | Pass |
+| Default 1.8 m exit display (hand calculation; checked in the app results panel) | 141.7323 people/min; door-only 3.5278 min | 141.7 people/min; 3.528 min shown in the app | Pass (manual app check) |
+| 6 ft door capacity (SFPE rule cited above) | 144.0 people/min | 144.0000 people/min | Pass (automated test) |
+| 500 people through 6 ft door, door-only (hand calculation) | 3.4722 min (208.33 s) | 3.4722 min (208.33 s) | Pass (automated test) |
+| Double width to 12 ft (proportionality property) | 288.0 people/min; 1.7361 min | Capacity doubled to 288.0 people/min and door-only time halved to 1.7361 min | Pass (automated test) |
+| 500-person room simulation (seed 42) | Completion > 3.4722 min and <= 5 min; flow <= 144 people/min | Completion 3.5767 min (214.6 s); 50% 104.8 s; 90% 188.1 s; average flow 140.19 people/min; fastest service interval 0.416667 s (144 people/min) | Pass (automated test and measured run) |
+| Fixed-seed repeatability and inaccessible-area guard | Same positions and times on repeat; reject a disconnected walkable area | Both runs had identical positions, histories, and completion time; disconnected area raised a validation error | Pass (automated tests) |
 
 ## 8. Out of scope
 
